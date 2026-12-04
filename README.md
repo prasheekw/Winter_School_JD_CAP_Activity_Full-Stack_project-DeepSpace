@@ -87,7 +87,7 @@ The current AI research assistant follows this workflow:
 **1. Clone the repository**
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/DeepSpace.git
+git clone https://github.com/prasheekw/DeepSpace.git
 cd DeepSpace
 ```
 
