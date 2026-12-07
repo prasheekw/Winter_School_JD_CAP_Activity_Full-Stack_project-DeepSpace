@@ -4,8 +4,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from app.core.config import settings
 from app.db.database import Base
-from app.db.models.paper import Paper  # noqa: F401
-from app.db.models.discovery_job import DiscoveryJob
+from app.db.models import Paper, DiscoveryJob, User, RefreshToken
 
 config = context.config
 
