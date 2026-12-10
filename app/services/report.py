@@ -1,9 +1,17 @@
+
+from collections.abc import Sequence
+
 from groq import APIConnectionError, APITimeoutError, APIStatusError
 
+from app.services.arxiv import ArxivPaper
 from app.services.groq import generate_research_report as generate_groq_report
 from app.services.gemini import generate_research_report as generate_gemini_report
 
-async def generate_report(query: str, papers: list[dict],) -> str:
+
+async def generate_report(
+    query: str,
+    papers: Sequence[ArxivPaper],
+) -> str:
     try:
         print("Generating report using Groq...")
 

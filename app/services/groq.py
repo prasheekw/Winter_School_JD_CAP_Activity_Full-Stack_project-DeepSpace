@@ -1,10 +1,12 @@
 from groq import AsyncGroq
 from app.core.config import settings
 import json
+from collections.abc import Sequence
+from app.services.arxiv import ArxivPaper
 
 client = AsyncGroq(api_key=settings.groq_api_key.get_secret_value(), timeout=60.0, max_retries=0)
 
-async def generate_research_report(query: str, papers: list[dict],) -> str:
+async def generate_research_report(query: str, papers:  Sequence[ArxivPaper]) -> str:
 
     prompt = f"""
     You are DeepSpace, an astronomical research assistant.

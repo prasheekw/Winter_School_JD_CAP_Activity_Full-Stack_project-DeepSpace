@@ -2,6 +2,8 @@ from google import genai
 from google.genai import types, errors
 from app.core.config import settings
 import json
+from collections.abc import Sequence
+from app.services.arxiv import ArxivPaper
 
 client = genai.Client(api_key=settings.gemini_api_key.get_secret_value(), 
                     http_options=types.HttpOptions(
@@ -56,7 +58,7 @@ async def generate_with_fallback(prompt: str, config: types.GenerateContentConfi
             ) from fallback_exc
 
 
-async def generate_research_report(query:str, papers:list[dict]) -> str:
+async def generate_research_report(query:str, papers: Sequence[ArxivPaper]) -> str:
 
     prompt = f"""
     
