@@ -146,7 +146,19 @@ async def test_refresh_token_reuse_revokes_family(client, db_session):
         expires_at=now + timedelta(days=7),
     )
 
-    db_session.add_all([old_record, active_record])
+    other_family_record = RefreshToken(
+    user_id=user.id,
+    token_hash=hash_refresh_token(create_refresh_token()),
+    family_id=str(uuid4()),
+    expires_at=now + timedelta(days=7),
+    )
+
+    db_session.add_all([
+        old_record,
+        active_record,
+        other_family_record,
+    ])
+
     await db_session.commit()
 
     # Simulate someone reusing the old token
@@ -163,7 +175,7 @@ async def test_refresh_token_reuse_revokes_family(client, db_session):
     await db_session.refresh(active_record)
     assert active_record.revoked_at is not None
 
-    # Verify that the active token from another family remains untouched
+    # Verify all tokens in the compromised family are revoked.
     result = await db_session.execute(
         select(RefreshToken).where(
             RefreshToken.family_id == family_id
@@ -172,6 +184,10 @@ async def test_refresh_token_reuse_revokes_family(client, db_session):
     family_records = result.scalars().all()
 
     assert all(record.revoked_at is not None for record in family_records)
+
+    # Verify a different token family remains active.
+    await db_session.refresh(other_family_record)
+    assert other_family_record.revoked_at is None
 
 @pytest.mark.asyncio
 async def test_refresh_without_cookie_returns_401(client):
