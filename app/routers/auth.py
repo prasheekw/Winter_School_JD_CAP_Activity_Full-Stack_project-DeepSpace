@@ -9,6 +9,9 @@ from app.db.database import get_db
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from app.core.dependencies import get_current_user
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -16,7 +19,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 async def login(request: Request):
     redirect_uri = settings.google_redirect_uri
 
-    return await oauth.google.authorize_redirect(request, redirect_uri)
+    return await oauth.google.authorize_redirect(request, redirect_uri, prompt="select_account")
 
 @router.get("/google/callback")
 async def google_callback(request: Request, response: Response ,db: AsyncSession = Depends(get_db)):
@@ -24,6 +27,7 @@ async def google_callback(request: Request, response: Response ,db: AsyncSession
         token = await oauth.google.authorize_access_token(request)
 
     except OAuthError as exc:
+        logger.exception("Google OAuth callback failed")
         raise HTTPException(
             status_code=400,
             detail="Google authentication failed.",

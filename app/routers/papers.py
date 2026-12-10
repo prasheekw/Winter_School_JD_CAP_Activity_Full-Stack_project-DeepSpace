@@ -7,11 +7,12 @@ from app.db.models import Paper
 from app.schemas.paper import PaperRead, PaperSearchResponse
 from app.services.arxiv import ArxivServiceError
 from app.services.paper_discovery import discover_papers
+from app.core.dependencies import get_current_user
 
-router = APIRouter(prefix="/papers", tags=["papers"])
+router = APIRouter(prefix="/papers", tags=["papers"], dependencies=[Depends(get_current_user)])
 
 @router.get("", response_model=PaperSearchResponse)
-async def list_papers( page: int = Query(default=1, ge=1), page_size: int = Query(default=10, ge=1, le=100), db: AsyncSession = Depends(get_db),):
+async def list_papers( page: int = Query(default=1, ge=1), page_size: int = Query(default=10, ge=1, le=100), db: AsyncSession = Depends(get_db)):
     count_statement = select(func.count()).select_from(Paper)
     total_results = await db.scalar(count_statement)
 
@@ -37,46 +38,27 @@ async def list_papers( page: int = Query(default=1, ge=1), page_size: int = Quer
 
 
 @router.get("/discover")
-async def discover_papers_endpoint(
-    q: str = Query(min_length=1, max_length=300),
-    page_size: int = Query(default=10, ge=1, le=100),
-    max_results: int = Query(default=100, ge=1, le=500),
-):
+async def discover_papers_endpoint(q: str = Query(min_length=1, max_length=300), page_size: int = Query(default=10, ge=1, le=100), max_results: int = Query(default=100, ge=1, le=500)):
     if not q.strip():
-        raise HTTPException(
-            status_code=422,
-            detail="Search query cannot be blank.",
-        )
+        raise HTTPException(status_code=422, detail="Search query cannot be blank.")
 
     try:
-        discovery_result = await discover_papers(
-            query=q.strip(),
-            page_size=page_size,
-            max_results=max_results,
-        )
+        discovery_result = await discover_papers(query=q.strip(), page_size=page_size, max_results=max_results)
+
     except ArxivServiceError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail=str(exc),
-        ) from exc
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     return discovery_result
 
 
 @router.get("/{arxiv_id}", response_model=PaperRead)
-async def get_paper(
-    arxiv_id: str,
-    db: AsyncSession = Depends(get_db),
-):
+async def get_paper(arxiv_id: str, db: AsyncSession = Depends(get_db)):
     statement = select(Paper).where(Paper.arxiv_id == arxiv_id)
 
     result = await db.execute(statement)
     paper = result.scalar_one_or_none()
 
     if paper is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Paper not found.",
-        )
+        raise HTTPException(status_code=404,detail="Paper not found.")
 
     return paper

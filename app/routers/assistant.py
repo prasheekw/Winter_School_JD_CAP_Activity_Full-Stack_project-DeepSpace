@@ -1,10 +1,11 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
+from app.core.dependencies import get_current_user
 from app.schemas.assistant import AssistantSchema, AssistantResponse, PaperLink
 from app.services.query import understand_query
 from app.services.arxiv import search_papers, ArxivServiceError
 from app.services.report import generate_report
 
-router = APIRouter(prefix="/assistant", tags=["Assistant"])
+router = APIRouter(prefix="/assistant", tags=["Assistant"], dependencies=[Depends(get_current_user)])
 
 @router.post("/ask", response_model=AssistantResponse)
 async def ask_assistant(request: AssistantSchema):

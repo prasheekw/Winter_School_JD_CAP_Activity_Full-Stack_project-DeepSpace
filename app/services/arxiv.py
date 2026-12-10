@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 import httpx
 from dataclasses import dataclass
 from app.core.config import settings
+from typing import TypedDict
 
 NS = {
     "atom": "http://www.w3.org/2005/Atom",
@@ -16,10 +17,26 @@ class ArxivServiceError(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
 
+class ArxivPaper(TypedDict):
+    arxiv_id: str
+    versioned_id: str
+    version_number: int | None
+    title: str
+    abstract: str
+    authors: list[str]
+    published: str
+    updated: str
+    categories: list[str]
+    primary_category: str | None
+    abstract_url: str
+    pdf_url: str | None
+    canonical_arxiv_id: str
+
+
 @dataclass(frozen=True)
 class ArxivSearchResult:
     total_results: int
-    papers: list[dict[str, object]]
+    papers: list[ArxivPaper]
 
 def clean_text(value: str | None) -> str:
     return " ".join((value or "").split())
@@ -56,12 +73,14 @@ def parse_feed(xml_data: bytes) -> ArxivSearchResult:
     total_results = int(
         root.findtext("opensearch:totalResults", default="0", namespaces=NS)
     )
-    all_papers: list[dict[str, object]] = []
+    all_papers: list[ArxivPaper] = []
 
     for entry in root.findall("atom:entry", NS):
         abstract_url = clean_text(entry.findtext("atom:id", namespaces=NS))
-        versioned_id = abstract_url.rsplit("/", 1)[-1]
+        versioned_id = abstract_url.partition("/abs/")[2]
+        canonical_arxiv_id = re.sub(r"v\d+$", "", versioned_id)
         version_match = re.search(r"v(\d+)$", versioned_id)
+        arxiv_id = re.sub(r"v\d+$", "", versioned_id.rsplit("/", 1)[-1])
 
         authors = [
             clean_text(author.findtext("atom:name", namespaces=NS))
@@ -88,7 +107,7 @@ def parse_feed(xml_data: bytes) -> ArxivSearchResult:
 
         all_papers.append(
             {
-                "arxiv_id": re.sub(r"v\d+$", "", versioned_id),
+                "arxiv_id": arxiv_id,
                 "versioned_id": versioned_id,
                 "version_number": int(version_match.group(1)) if version_match else None,
                 "title": clean_text(entry.findtext("atom:title", namespaces=NS)),
@@ -100,6 +119,7 @@ def parse_feed(xml_data: bytes) -> ArxivSearchResult:
                 "primary_category": primary_category,
                 "abstract_url": abstract_url,
                 "pdf_url": pdf_url,
+                "canonical_arxiv_id": canonical_arxiv_id
             }
         )
 
@@ -111,7 +131,7 @@ async def search_papers(query: str,page_size: int = 10,max_results: int = 100,) 
     if page_size <= 0 or max_results <= 0:
         raise ValueError("page_size and max_results must be positive.")
 
-    papers: list[dict[str, object]] = []
+    papers: list[ArxivPaper] = []
     total_results = 0
     start = 0
 
@@ -174,3 +194,36 @@ async def search_papers(query: str,page_size: int = 10,max_results: int = 100,) 
                 break
 
     return ArxivSearchResult(total_results=total_results,papers=papers)
+
+
+
+async def fetch_paper_by_id(canonical_arxiv_id: str) -> ArxivPaper:
+    async with httpx.AsyncClient(timeout=settings.arxiv_timeout_seconds,headers={"User-Agent": "DeepSpaceResearchRadar/0.1"}) as client:
+
+        params = {
+            "id_list": canonical_arxiv_id,
+            "max_results": 1,
+        }
+
+        try:
+            response = await client.get(settings.arxiv_base_url,params=params)
+            response.raise_for_status()
+
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                raise ArxivServiceError("arXiv rate limit reached; wait before making another request.", status_code=503) from exc
+
+            raise ArxivServiceError(f"arXiv returned HTTP {exc.response.status_code}.", status_code=502) from exc
+
+        except httpx.TimeoutException as exc:
+            raise ArxivServiceError("The request to arXiv timed out.", status_code=504) from exc
+
+        except httpx.RequestError as exc:
+            raise ArxivServiceError(f"Could not connect to arXiv: {exc}.", status_code=502) from exc
+
+    result = parse_feed(response.content)
+
+    if not result.papers:
+        raise ArxivServiceError("Paper not found on arXiv.", status_code=404)
+
+    return result.papers[0]
