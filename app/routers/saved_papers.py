@@ -11,7 +11,7 @@ from app.schemas.saved_paper import SavePaperRequest
 
 router = APIRouter(prefix="/saved-papers", tags=["Saved Papers"], dependencies=[Depends(get_current_user)])
 
-@router.post("/{arxiv_id}")
+@router.post("/")
 async def save_paper(
     request: SavePaperRequest,
     current_user: User = Depends(get_current_user),
