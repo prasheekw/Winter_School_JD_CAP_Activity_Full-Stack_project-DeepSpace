@@ -4,15 +4,12 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from app.core.config import settings
 from app.db.database import Base
-from app.db.models import Paper, DiscoveryJob, User, RefreshToken
+from app.db.models import Paper, DiscoveryJob, User, RefreshToken, SavedPaper, PaperChunk
 
 config = context.config
 
 # Load database URL from our application settings.
-config.set_main_option(
-    "sqlalchemy.url",
-    settings.database_url.replace("%", "%%")
-)
+config.set_main_option("sqlalchemy.url",settings.database_url.replace("%", "%%"))
 
 # Configure logging.
 if config.config_file_name is not None:
