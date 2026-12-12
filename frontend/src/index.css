@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@theme {
+  --color-charcoal: #3d3d3d;
+  --color-paper: #ebecee;
+  --color-lime: #c4e326;
+  --color-muted: #8a8c8f;
+
+  --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --ds-charcoal: #3d3d3d;
+    --ds-paper: #ebecee;
+    --ds-lime: #c4e326;
+    --ds-muted: #8a8c8f;
+
+    /* Derived structural tokens anchored strictly to the four core colors */
+    --ds-surface-elevated: color-mix(in srgb, var(--ds-paper) 72%, #ffffff);
+    --ds-surface-recessed: color-mix(in srgb, var(--ds-paper) 88%, var(--ds-muted));
+    --ds-border-subtle: color-mix(in srgb, var(--ds-muted) 42%, transparent);
+    --ds-border-strong: color-mix(in srgb, var(--ds-charcoal) 85%, transparent);
+    --ds-text-secondary: color-mix(in srgb, var(--ds-charcoal) 68%, var(--ds-muted));
+    --ds-lime-tint: color-mix(in srgb, var(--ds-lime) 20%, var(--ds-paper));
+
+    font-family: var(--font-sans);
+    background-color: var(--ds-paper);
+    color: var(--ds-charcoal);
+  }
+
+  body {
+    background-color: var(--ds-paper);
+    color: var(--ds-charcoal);
+    margin: 0;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  .font-serif {
+    font-family: var(--font-serif);
+  }
+}
+
+.ds-observatory-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--ds-muted) 11%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--ds-muted) 11%, transparent) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.ds-lime-rail {
+  border-left: 3px solid var(--ds-lime);
+}
+
+/* Editorial scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--ds-paper);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--ds-muted);
+  border: 2px solid var(--ds-paper);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ds-charcoal);
+}
