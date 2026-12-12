@@ -2,23 +2,23 @@
 
 ## 6.1 Introduction
 
-Testing is an important part of DeepSpace development. The backend uses automated tests to verify authentication, research paper discovery, saved-paper management, and AI assistant functionality.
+Testing is an important part of DeepSpace development. The backend uses automated tests to verify authentication, research paper discovery, saved-paper management, AI assistant functionality, and Retrieval-Augmented Generation (RAG).
 
 The project uses `pytest` for automated testing and Postman for manual API testing.
 
-This document describes the testing environment, test coverage, execution commands, and deployment considerations.
+This document describes the testing environment, test coverage, execution commands, deployment architecture, and production configuration.
 
 ## 6.2 Testing Technologies
 
-| Technology     | Purpose                                                        |
-| -------------- | -------------------------------------------------------------- |
-| pytest         | Automated testing framework                                    |
-| pytest-asyncio | Testing asynchronous Python functions                          |
-| HTTPX          | Sending HTTP requests to the FastAPI application during tests  |
-| SQLAlchemy     | Database operations in the test environment                    |
-| AsyncMock      | Mocking asynchronous service functions                         |
-| Monkeypatch    | Replacing dependencies and external service calls during tests |
-| Postman        | Manual API testing                                             |
+| Technology | Purpose |
+|---|---|
+| pytest | Automated testing framework |
+| pytest-asyncio | Testing asynchronous Python functions |
+| HTTPX | Sending HTTP requests to the FastAPI application during tests |
+| SQLAlchemy | Database operations in the test environment |
+| AsyncMock | Mocking asynchronous service functions |
+| Monkeypatch | Replacing dependencies and external service calls during tests |
+| Postman | Manual API testing |
 
 ## 6.3 Automated Testing Architecture
 
@@ -34,11 +34,11 @@ The test environment uses:
 
 A separate test database is important because the test setup creates and drops database tables. The test database must never point to the production database.
 
-External services such as Google OAuth, arXiv, and AI providers are not required to be available for the relevant automated tests because their interactions are mocked where appropriate.
+External services such as Google OAuth, arXiv, and AI providers are mocked where appropriate, allowing automated tests to run without depending on live external services.
 
 ## 6.4 Automated Test Coverage
 
-The backend currently has **18 passing automated tests**.
+The project has **20 passing automated tests**, covering the major backend functionalities.
 
 ### Authentication Tests — 8
 
@@ -64,8 +64,8 @@ These tests verify:
 1. A user can save a new research paper.
 2. Duplicate saves by the same user are rejected.
 3. Users can only view papers saved in their own libraries.
-4. Unsaving a paper does not delete shared metadata while another user still has it saved.
-5. Orphaned paper metadata is deleted when no saved-paper relationships remain.
+4. Unsaving a paper does not delete its canonical metadata.
+5. Paper metadata is shared across users rather than duplicated for each saved-paper relationship.
 6. Unauthenticated users cannot access saved-paper functionality.
 
 ### Research Discovery Tests — 2
@@ -86,6 +86,12 @@ These tests verify:
 1. Authenticated users can receive a research report through the AI assistant when the relevant services succeed.
 2. Unauthenticated users cannot access the AI assistant endpoint.
 
+### RAG Tests — 2
+
+File: `tests/test_rag.py`
+
+These tests cover the RAG functionality, including its retrieval and response-generation workflow.
+
 ## 6.5 Running Automated Tests
 
 Activate the project's Python virtual environment and execute the following commands.
@@ -96,18 +102,19 @@ Run the complete test suite:
 pytest -v
 ```
 
-Run tests for a specific module:
+Run tests for individual modules:
 
 ```bash
 pytest -v tests/test_auth.py
 pytest -v tests/test_saved_papers.py
 pytest -v tests/test_discovery.py
 pytest -v tests/test_assistant.py
+pytest -v tests/test_rag.py
 ```
 
 The `-v` option enables verbose output, showing individual test results.
 
-**Current test result:** 18 automated tests passed.
+**Recorded test result: 20 tests passed.**
 
 ## 6.6 Manual API Testing
 
@@ -124,19 +131,26 @@ The following functionality can be tested through Postman:
 - Saving and listing research papers.
 - Removing saved papers.
 - AI research assistant requests.
+- RAG-based questions over saved research papers.
 
 The FastAPI application also provides interactive API documentation through Swagger UI.
 
-**Swagger UI:**
+**Local Swagger UI:**
 
 ```text
 http://localhost:8000/docs
 ```
 
-**OpenAPI specification:**
+**Production Swagger UI:**
 
 ```text
-http://localhost:8000/openapi.json
+https://deepspace-backend.onrender.com/docs
+```
+
+**Production OpenAPI specification:**
+
+```text
+https://deepspace-backend.onrender.com/openapi.json
 ```
 
 ## 6.7 Manual AI Provider Testing
@@ -153,88 +167,196 @@ It is not part of the regular automated pytest suite.
 
 Automated AI assistant tests use mocked service responses so that they do not depend on live AI provider availability.
 
-## 6.8 Deployment Considerations
+## 6.8 Production Deployment Architecture
 
-DeepSpace is designed as a client-server application with a FastAPI backend and PostgreSQL database.
+DeepSpace is deployed as a client-server application consisting of a React frontend, FastAPI backend, and PostgreSQL database.
 
-The following considerations apply when preparing the application for production deployment.
+The production deployment uses the following services:
 
-### Environment Configuration
+| Component | Hosting Platform | Plan |
+|---|---|---|
+| Frontend | Vercel | Hobby |
+| Backend | Render | Free |
+| Database | Neon PostgreSQL with pgvector | Free |
+| Source Code | GitHub | Repository hosting |
 
-Sensitive configuration values should be supplied through environment variables rather than hardcoded into the source code.
+### 6.8.1 Backend Deployment — Render
 
-These include:
+The FastAPI backend is deployed on Render.
 
-- Database connection URL.
-- Google OAuth client credentials.
-- Gemini API key and model configuration.
-- Groq API key and model configuration.
-- JWT secret keys and authentication settings.
-- OAuth redirect URL and application-specific configuration.
+**Production backend URL:**
 
-The `.env` file containing local secrets should not be committed to the public GitHub repository.
+https://deepspace-backend.onrender.com
+
+**API documentation:**
+
+https://deepspace-backend.onrender.com/docs
+
+The backend runs using Uvicorn and connects to the production PostgreSQL database hosted on Neon.
+
+Render environment variables are used to configure database access, AI providers, authentication secrets, and Google OAuth credentials.
+
+**Free-tier consideration:** Render Free services may enter an idle state and require a cold start when accessed after inactivity.
+
+### 6.8.2 Database Deployment — Neon
+
+DeepSpace uses Neon PostgreSQL as its production database.
+
+The production database includes the PostgreSQL `vector` extension required for vector storage and semantic similarity search.
+
+The database schema is managed through Alembic migrations.
+
+The production migrations were successfully applied using:
+
+```bash
+alembic upgrade head
+```
+
+The latest successfully applied migration revision at deployment was:
+
+```text
+70f7910caf9d
+```
+
+The production database contains the application's relational data and vector embeddings used by the RAG functionality.
+
+The automated test environment uses a separate database URL and must never use the production database.
+
+### 6.8.3 Frontend Deployment — Vercel
+
+The React, TypeScript, and Vite frontend is deployed on Vercel.
+
+**Production frontend URL:**
+
+https://deepspace-ruby.vercel.app/
+
+The frontend communicates with the deployed FastAPI backend through the configured API base URL.
+
+Production frontend environment configuration:
+
+```text
+VITE_API_BASE_URL=https://deepspace-backend.onrender.com
+```
+
+The frontend is built using:
+
+```bash
+npm run build
+```
+
+The Vite production build output directory is:
+
+```text
+dist
+```
+
+The frontend and backend are maintained in separate GitHub branches for deployment.
+
+## 6.9 Production Environment Configuration
+
+Sensitive configuration values are supplied through environment variables rather than hardcoded into the source code.
+
+The production backend uses the following configuration:
+
+- `DB_CONNECTION`
+- `GROQ_API_KEY`
+- `GROQ_MODEL`
+- `GEMINI_API_KEY`
+- `GEMINI_MODEL`
+- `GEMINI_FALLBACK_MODEL`
+- `GOOGLE_CLIENT_ID`
+- `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_REDIRECT_URI`
+- `SESSION_SECRET_KEY`
+- `JWT_SECRET_KEY`
+
+The frontend uses:
+
+- `VITE_API_BASE_URL`
+
+Actual secret values must never be included in source code, documentation, or public GitHub repositories.
+
+The local `.env` file is excluded from version control.
+
+## 6.10 Production Security and Integration
+
+The application uses the following production configuration considerations:
+
+### Authentication
+
+- Google OAuth credentials and redirect URLs are configured for the deployed backend.
+- HTTPS is used for production access.
+- JWT secrets and OAuth credentials are kept private.
+- Protected endpoints validate the authenticated user.
+- Access-token refresh and logout functionality are implemented.
+
+### Cross-Origin Resource Sharing (CORS)
+
+The backend is configured to support communication from the frontend origin.
+
+For cookie-based authentication:
+
+- The frontend origin must be allowed.
+- Credential support must be enabled.
+- Frontend requests must include credentials.
+- Cookie `Secure` and `SameSite` attributes must be configured appropriately for the deployed domains.
 
 ### Database
 
-PostgreSQL is used for persistent application data.
+- The production database uses Neon PostgreSQL.
+- Schema changes are managed through Alembic migrations.
+- Test and production database configurations remain separate.
 
-Database migrations are managed using Alembic. Production database schema changes should be applied through migrations rather than manually recreating tables.
+### AI Services
 
-### Authentication and Security
+- Groq and Gemini credentials are configured through environment variables.
+- AI model configuration supports fallback behavior.
+- Embedding generation and vector retrieval support the RAG pipeline.
+- Provider availability and usage limits are considered during operation.
 
-Before production deployment:
+## 6.11 Deployment and Implementation Status
 
-- Enable secure cookies over HTTPS using `Secure=True`.
-- Configure the correct OAuth redirect URI.
-- Configure CORS to allow only the intended frontend origin.
-- Enable credential support where cookie-based authentication is used.
-- Keep JWT secrets and API keys private.
-- Ensure protected endpoints validate the authenticated user.
+| Component or Activity | Status |
+|---|---|
+| Backend implementation | Complete |
+| Frontend implementation | Complete |
+| Frontend-backend API integration | Implemented |
+| Authentication implementation | Complete |
+| RAG implementation | Complete |
+| Automated backend testing | Complete |
+| 20 automated tests | Passed |
+| Production Neon database provisioning | Complete |
+| PostgreSQL vector extension | Enabled |
+| Production database migrations | Successful |
+| Backend deployment on Render | Complete |
+| Frontend deployment on Vercel | Complete |
+| Production API documentation | Accessible |
+| Production environment configuration | Configured |
 
-The current local development configuration may differ from production security settings.
+## 6.12 Production Verification
 
-### Frontend and Backend Integration
+The application has been deployed successfully. The following end-to-end checks are part of final production verification:
 
-The frontend communicates with the FastAPI backend through HTTP API endpoints.
+- [x] Create the production Neon database.
+- [x] Enable the PostgreSQL vector extension.
+- [x] Apply Alembic migrations to the production database.
+- [x] Deploy the FastAPI backend on Render.
+- [x] Verify that the backend Swagger UI loads.
+- [x] Deploy the frontend on Vercel.
+- [ ] Verify production Google OAuth login.
+- [ ] Verify cookie-based authentication across deployed domains.
+- [ ] Verify research paper discovery through the deployed application.
+- [ ] Verify saving, listing, and unsaving research papers.
+- [ ] Verify AI research assistant responses using production AI services.
+- [ ] Verify RAG responses using saved research papers.
+- [ ] Perform a complete end-to-end application workflow.
 
-For cookie-based authentication, the frontend must send requests with credentials enabled, and the backend must configure CORS accordingly.
+## 6.13 Conclusion
 
-The frontend should use the backend's OpenAPI specification as the reference for API request and response structures.
+DeepSpace has been developed and deployed as a full-stack research platform using React, TypeScript, FastAPI, PostgreSQL, and pgvector.
 
-### Production Deployment Checklist
+The backend includes automated tests covering authentication, research discovery, saved-paper management, AI-assisted research generation, and RAG functionality, with 20 recorded passing tests.
 
-- [ ] Configure production environment variables.
-- [ ] Provision a production PostgreSQL database.
-- [ ] Apply Alembic database migrations.
-- [ ] Configure Google OAuth credentials and redirect URLs.
-- [ ] Enable secure cookie settings.
-- [ ] Configure frontend and backend CORS origins.
-- [ ] Deploy the FastAPI backend.
-- [ ] Deploy the frontend.
-- [ ] Verify authentication and protected endpoints.
-- [ ] Test paper discovery and saved-paper operations.
-- [ ] Test AI provider integration.
-- [ ] Verify the complete application workflow.
+The application is hosted using Vercel, Render, and Neon. Its production database has been provisioned, configured with pgvector, and successfully migrated using Alembic.
 
-## 6.9 Current Testing and Deployment Status
-
-| Area                              | Status                            |
-| --------------------------------- | --------------------------------- |
-| Automated backend tests           | 18 tests passing                  |
-| Authentication testing            | Completed                         |
-| Saved-paper testing               | Completed                         |
-| Research discovery testing        | Completed                         |
-| AI assistant testing              | Completed                         |
-| Manual AI provider smoke test     | Available separately              |
-| Postman API testing               | Manual testing workflow available |
-| Production deployment             | To be verified                    |
-| Full frontend-backend integration | Pending                           |
-| RAG testing                       | Pending implementation            |
-
-## 6.10 Conclusion
-
-The DeepSpace backend has an automated testing suite covering its major implemented features, including authentication, research discovery, saved-paper management, and AI-assisted research generation.
-
-The combination of automated tests, mocked external services, and manual API testing helps improve reliability and makes the backend easier to maintain.
-
-The remaining deployment and integration work will prepare the application for complete end-to-end usage.
+The frontend and backend implementations are integrated, and both have been deployed successfully. Final end-to-end production verification is the remaining step to confirm that all application workflows operate correctly together.

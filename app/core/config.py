@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     # Session Security
     session_secret_key: SecretStr
 
+    cookie_secure: bool = False
+
     # JWT configuration
     jwt_secret_key: SecretStr
     jwt_algorithm: str = "HS256"

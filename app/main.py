@@ -9,13 +9,14 @@ app = FastAPI()
 app.add_middleware(SessionMiddleware,
                 secret_key=settings.session_secret_key.get_secret_value(), 
                 same_site="lax", 
-                https_only=False)
+                https_only=settings.cookie_secure)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
-        "http://127.0.0.1:5173"
+        "http://127.0.0.1:5173",
+        "https://deepspace-ruby.vercel.app"
     ],
     allow_credentials=True,
     allow_methods=["*"],
