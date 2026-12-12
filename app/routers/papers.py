@@ -7,9 +7,8 @@ from app.db.models import Paper
 from app.schemas.paper import PaperRead, PaperSearchResponse
 from app.services.arxiv import ArxivServiceError
 from app.services.paper_discovery import discover_papers
-from app.core.dependencies import get_current_user
 
-router = APIRouter(prefix="/papers", tags=["papers"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/papers", tags=["papers"])
 
 @router.get("", response_model=PaperSearchResponse)
 async def list_papers( page: int = Query(default=1, ge=1), page_size: int = Query(default=10, ge=1, le=100), db: AsyncSession = Depends(get_db)):

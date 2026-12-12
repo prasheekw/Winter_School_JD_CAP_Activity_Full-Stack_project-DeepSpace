@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from app.core.dependencies import get_current_user
 import logging
+from fastapi.responses import RedirectResponse
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ async def login(request: Request):
     return await oauth.google.authorize_redirect(request, redirect_uri, prompt="select_account")
 
 @router.get("/google/callback")
-async def google_callback(request: Request, response: Response ,db: AsyncSession = Depends(get_db)):
+async def google_callback(request: Request,db: AsyncSession = Depends(get_db)):
     try:
         token = await oauth.google.authorize_access_token(request)
 
@@ -98,8 +99,15 @@ async def google_callback(request: Request, response: Response ,db: AsyncSession
     await db.commit()
     await db.refresh(user)
 
+
+    # Redirect back to the frontend after successful authentication
+    redirect_response = RedirectResponse(
+        url="http://localhost:5173/",
+        status_code=302
+    )
+
     # Send tokens through HttpOnly cookies
-    response.set_cookie(
+    redirect_response.set_cookie(
         key="access_token",
         value=access_token,
         httponly=True,
@@ -109,25 +117,18 @@ async def google_callback(request: Request, response: Response ,db: AsyncSession
         path="/",
     )
 
-    response.set_cookie(
+    redirect_response.set_cookie(
         key="refresh_token",
         value=raw_refresh_token,
         httponly=True,
-        secure=False, 
+        secure=False,
         samesite="lax",
         max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
         path="/auth",
     )
 
-    return {
-        "message": "Google authentication successful.",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "name": user.name,
-            "profile_picture": user.profile_picture,
-        },
-    }
+    return redirect_response
+
 
 
 @router.post("/refresh")
