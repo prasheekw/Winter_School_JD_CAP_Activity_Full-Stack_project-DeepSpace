@@ -5,6 +5,7 @@ from alembic import context
 from app.core.config import settings
 from app.db.database import Base
 from app.db.models import Paper, DiscoveryJob, User, RefreshToken, SavedPaper, PaperChunk
+import selectors
 
 config = context.config
 
@@ -57,7 +58,12 @@ async def run_async_migrations() -> None:
 def run_migrations_online() -> None:
     import asyncio
 
-    asyncio.run(run_async_migrations())
+    asyncio.run(
+        run_async_migrations(),
+        loop_factory=lambda: asyncio.SelectorEventLoop(
+            selectors.SelectSelector()
+        ),
+    )
 
 if context.is_offline_mode():
     run_migrations_offline()
