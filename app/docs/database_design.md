@@ -9,8 +9,7 @@ The database is designed to manage user accounts, authentication sessions, scien
 The system uses primary keys, foreign keys, unique constraints, and indexes to maintain data integrity and support efficient database operations.
 
 ## 2. Database Overview
-
-The database contains four primary tables:
+The database contains five primary tables:
 
 | Table | Purpose |
 |---|---|
@@ -18,6 +17,7 @@ The database contains four primary tables:
 | `refresh_tokens` | Stores hashed refresh-token records and session-related information. |
 | `papers` | Stores canonical metadata for scientific research papers. |
 | `saved_papers` | Connects users with the research papers saved in their personal libraries. |
+| `paper_chunks` | Stores extracted research paper text chunks, page information, and vector embeddings for RAG. |
 
 ## 3. Database Tables
 
@@ -59,7 +59,7 @@ The Refresh Tokens table manages application-issued refresh tokens used to maint
 | `user_id` | Integer | Foreign Key → users.id, Not Null, Indexed |
 | `token_hash` | String(64) | Unique, Not Null |
 | `family_id` | String(36) | Not Null, Indexed |
-| `expires_at` | TIMESTAMP(timezone=True) | Not Null |
+| `expires_at` | TIMESTAMP(timezone=True) | Nullable |
 | `revoked_at` | TIMESTAMP(timezone=True) | Nullable |
 | `replaced_by` | String(36) | Nullable, Self-Referencing Foreign Key |
 | `created_at` | TIMESTAMP(timezone=True) | Not Null, UTC Default |
@@ -234,11 +234,12 @@ When a user removes a paper from their library:
 
 1. The backend identifies the `SavedPaper` record belonging to the authenticated user.
 2. It deletes only that user's saved-paper relationship.
-3. It checks whether any other users still reference the same Paper record.
-4. If other users have saved the paper, the canonical Paper record remains untouched.
-5. If no users reference the paper anymore, the orphaned Paper metadata is deleted.
+3. The canonical `Paper` metadata remains a shared, reusable research record.
+4. The removal does not require removing or duplicating canonical paper metadata.
 
 This ensures that removing a paper from one user's library never removes it from another user's library.
+
+The database-level foreign keys do not treat deleting a `SavedPaper` relationship as a reason to automatically delete the canonical `Paper`. `ON DELETE CASCADE` applies only to dependent relationships when their parent record is deleted.
 
 #### E. Architectural Benefits
 
@@ -248,67 +249,59 @@ This design provides several advantages:
 - **Independent user libraries:** Each user manages their own saved-paper collection.
 - **Data consistency:** All users reference the same canonical paper metadata.
 - **Efficient storage:** Shared metadata reduces redundant database records.
-- **Safe deletion:** A paper is removed from the database only when no saved-paper relationships remain.
+- **Safe removal:** Unsaving affects only the authenticated user's relationship.
 - **Data isolation:** Library queries are restricted to the authenticated user's records.
 
 This architecture separates shared research data from user-specific application data, providing a clean and scalable foundation for personalized research management.
 
+### 3.6 Paper Chunks Table
+
+**Table Name:** `paper_chunks`
+
+The Paper Chunks table stores text extracted from research paper PDFs, along with metadata and vector embeddings used by the Retrieval-Augmented Generation (RAG) pipeline.
+
+Each record represents one text chunk belonging to a research paper.
+
+| Column | Data Type | Constraints |
+|---|---|---|
+| `id` | Integer | Primary Key, Auto Increment |
+| `paper_id` | Integer | Foreign Key → papers.id, Not Null, Indexed |
+| `chunk_index` | Integer | Not Null |
+| `content` | Text | Not Null |
+| `page_number` | Integer | Nullable |
+| `embedding` | Vector(768) | Not Null |
+| `created_at` | TIMESTAMP(timezone=True) | Not Null, UTC Default |
+
+**Description:**
+
+- `id` uniquely identifies a paper chunk.
+- `paper_id` identifies the original research paper associated with the chunk.
+- `chunk_index` represents the chunk's position within the extracted document.
+- `content` stores the extracted text of the chunk.
+- `page_number` records the PDF page from which the chunk was extracted when available.
+- `embedding` stores the 768-dimensional vector representation generated using Google's Gemini embedding model.
+- `created_at` records when the chunk record was created.
+
+**Additional Constraints:**
+
+- Unique constraint on `(paper_id, chunk_index)`.
+- `paper_id` references `papers.id` with `ON DELETE CASCADE`.
+- The embedding column uses the pgvector `Vector(768)` type.
+- `paper_id` and `(paper_id, chunk_index)` are indexed or constrained as shown by the model and migration.
+
+**Why Store Paper Chunks?**
+
+Research paper PDFs can contain many pages of text. Sending an entire document to an AI model for every question would be inefficient.
+
+Instead, DeepSpace divides extracted text into smaller overlapping chunks and generates an embedding for each chunk.
+
+When a user asks a question, the system compares the question embedding with stored chunk embeddings to identify the most relevant passages.
+
+This allows the RAG pipeline to retrieve focused research context rather than processing entire documents for every question.
+
 ## 4. Entity Relationship Diagram
 
-The following diagram illustrates the logical relationships between the database tables.
-
-```mermaid
-erDiagram
-    USERS ||--o{ REFRESH_TOKENS : owns
-    USERS ||--o{ SAVED_PAPERS : saves
-    PAPERS ||--o{ SAVED_PAPERS : referenced_by
-    REFRESH_TOKENS o|--o{ REFRESH_TOKENS : replaces
-
-    USERS {
-        int id PK
-        string google_sub UK
-        string email UK
-        string name
-        string profile_picture
-        boolean email_verified
-        timestamp created_at
-    }
-
-    REFRESH_TOKENS {
-        string id PK
-        int user_id FK
-        string token_hash UK
-        string family_id
-        timestamp expires_at
-        timestamp revoked_at
-        string replaced_by FK
-        timestamp created_at
-    }
-
-    PAPERS {
-        int id PK
-        string arxiv_id UK
-        string versioned_id
-        int version_number
-        text title
-        text abstract
-        jsonb authors
-        timestamp published
-        timestamp updated
-        jsonb categories
-        string primary_category
-        string abstract_url
-        string pdf_url
-        string content_hash
-    }
-
-    SAVED_PAPERS {
-        int id PK
-        int user_id FK
-        int paper_id FK
-        timestamp saved_at
-    }
-```
+![alt text](image-1.png)
 
 ## 5. Relationship Explanation
 
@@ -334,6 +327,22 @@ The `replaced_by` column references another record in the same Refresh Tokens ta
 
 This records the replacement relationship during refresh-token rotation.
 
+### 5.4 Papers and Paper Chunks
+
+One research paper can have multiple associated paper chunks.
+
+Each paper chunk belongs to exactly one paper through the `paper_id` foreign key.
+
+This relationship supports:
+
+- Dividing large research papers into smaller text segments.
+- Associating extracted content with its original paper.
+- Preserving page references for source attribution.
+- Storing vector embeddings for semantic similarity search.
+- Retrieving relevant passages without processing the entire PDF repeatedly.
+
+The chunks are associated with canonical paper records rather than individual users. User-specific access is enforced during retrieval by joining `paper_chunks` with `papers` and `saved_papers`, then filtering by the authenticated user's ID.
+
 ## 6. Database Integrity and Constraints
 
 DeepSpace uses several database constraints to maintain consistency.
@@ -349,6 +358,11 @@ DeepSpace uses several database constraints to maintain consistency.
 | Foreign Keys | Maintain valid relationships between records. |
 | Not Null Constraints | Ensure required fields contain values. |
 | Cascade Delete | Maintains referential integrity when parent records are deleted. |
+| Unique `(paper_id, chunk_index)` | Prevents duplicate chunk positions within the same research paper. |
+| Foreign Key `paper_chunks.paper_id` | Associates each chunk with its original paper. |
+| `ON DELETE CASCADE` on `paper_chunks.paper_id` | Deletes chunks only when their canonical Paper record is deleted. |
+| Vector Dimension (768) | Ensures embeddings use the expected dimensionality. |
+| pgvector `Vector(768)` | Enables cosine-distance vector retrieval for RAG embeddings. |
 
 ## 7. Database Migrations
 
@@ -364,26 +378,48 @@ The migration workflow includes:
 4. Applying the migration to the database.
 5. Verifying the updated database schema.
 
+The relevant migrations create the user, paper, saved-paper, and paper-chunk tables and add their indexes and constraints. The `paper_chunks` migration uses pgvector's `Vector(768)` type; the PostgreSQL database must already provide the pgvector extension for that column type to be available. The migration files in this repository do not create or drop the extension itself.
+
 This approach provides a structured way to maintain database changes throughout development.
 
-## 8. Planned Database Extension for RAG
+## 8. RAG Database Architecture
 
-The RAG functionality will introduce vector-based storage for extracted research paper content.
+DeepSpace extends its relational database with vector-based storage using PostgreSQL and the pgvector extension.
 
-The planned database extension includes:
+The `paper_chunks` table stores extracted research paper content and its corresponding vector embeddings.
 
-- Storing extracted paper text as smaller chunks.
-- Generating vector embeddings for those chunks.
-- Associating chunks with their original research papers.
-- Using PostgreSQL with the pgvector extension for vector storage and similarity search.
-- Enforcing user-specific retrieval through saved-paper relationships.
+The implementation includes:
 
-These components will be documented in detail after their implementation.
+- Extracting text from saved research paper PDFs using `pypdf`.
+- Dividing extracted text into 1,000-character chunks with 200-character overlap while preserving page information.
+- Generating 768-dimensional embeddings using Google's Gemini embedding model.
+- Storing text chunks, metadata, and embeddings in PostgreSQL.
+- Using pgvector cosine-distance operations to retrieve semantically relevant chunks.
+- Associating every chunk with its canonical research paper through a foreign key.
+- Restricting retrieval to papers saved by the authenticated user.
+
+### 8.1 RAG Data Flow
+
+The database interaction follows this process:
+
+1. A saved research paper is selected for ingestion.
+2. The PDF is downloaded and text is extracted page by page with `pypdf`.
+3. Extracted text is divided into overlapping chunks while retaining the source page number.
+4. Gemini embeddings are generated for the chunk content.
+5. Each chunk, page number, and 768-dimensional embedding is stored in `paper_chunks`.
+6. A user's question is converted into a Gemini `RETRIEVAL_QUERY` embedding.
+7. PostgreSQL compares the question embedding against stored chunk embeddings using pgvector cosine distance.
+8. The retrieval query joins `paper_chunks`, `papers`, and `saved_papers`.
+9. Only chunks belonging to the authenticated user's saved papers are considered.
+
+This architecture allows DeepSpace to combine relational data management with semantic vector search while maintaining user-specific data access.
 
 ## 9. Conclusion
 
-The DeepSpace database design provides a structured foundation for user authentication, research paper management, and personalized saved libraries.
+The DeepSpace database design provides a structured foundation for user authentication, research paper management, personalized saved libraries, and Retrieval-Augmented Generation.
 
-PostgreSQL, SQLAlchemy, and Alembic work together to provide relational data storage, asynchronous database operations, and controlled schema evolution.
+PostgreSQL, SQLAlchemy, Alembic, and pgvector work together to provide relational data storage, asynchronous database operations, controlled schema evolution, and vector similarity search.
 
-The use of a separate Saved Papers association table allows multiple users to maintain independent research libraries without duplicating canonical paper metadata.
+The separation of canonical paper metadata from user-specific saved-paper relationships prevents unnecessary duplication while maintaining independent personal libraries.
+
+The addition of the `paper_chunks` table enables research paper text and vector embeddings to be stored and retrieved efficiently, providing the database foundation for context-grounded AI question answering.

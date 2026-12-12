@@ -2,58 +2,29 @@
 
 ## 1. Introduction
 
-DeepSpace follows a modular client-server architecture in which the backend is responsible for handling business logic, authentication, database operations, research paper retrieval, and AI integration.
+DeepSpace is a completed full-stack, modular client-server application. The React, TypeScript, and Vite frontend communicates with the FastAPI backend through an API integration layer, while the backend handles authentication, database operations, research paper retrieval, PDF processing, vector search, and AI integration.
 
-The backend is developed using FastAPI and communicates with PostgreSQL for persistent data storage. External services, including the arXiv API, Groq API, and Google Gemini API, provide research data and AI capabilities.
+The backend communicates with PostgreSQL through SQLAlchemy. The pgvector extension enables vector storage and cosine-distance semantic search for the Retrieval-Augmented Generation (RAG) pipeline.
 
-A frontend application is planned to provide users with an interactive interface for accessing these backend services.
+External services include the arXiv API for research discovery, Google OAuth for identity verification, Groq for report and RAG answer generation, and Google Gemini for query understanding, report fallback, and RAG embeddings.
 
 ## 2. High-Level Architecture
 
 The system consists of the following major components:
 
-1. **Frontend Layer:** Planned user interface for interacting with DeepSpace.
-2. **API Layer:** FastAPI endpoints that receive and process client requests.
-3. **Authentication Layer:** Google OAuth and JWT-based authentication.
-4. **Service Layer:** Handles research discovery, query understanding, and AI report generation.
-5. **Database Layer:** PostgreSQL database managed through SQLAlchemy.
-6. **External Services:** arXiv, Groq, and Google Gemini APIs.
-7. **RAG Layer:** Planned component for retrieving relevant information from saved research papers.
+1. **Frontend Layer:** React, TypeScript, and Vite user interface for public research discovery, personal libraries, authentication, and AI interactions.
+2. **API Layer:** FastAPI endpoints that receive and process client requests and expose service capabilities to the frontend.
+3. **Authentication Layer:** Google OAuth, application-managed JWT access and refresh tokens, and HttpOnly cookies.
+4. **Service Layer:** Handles arXiv discovery, query understanding, AI report generation, PDF extraction, chunking, embeddings, and RAG.
+5. **RAG Layer:** Processes saved research papers, generates Gemini embeddings, retrieves relevant passages through pgvector, and generates answers with Groq.
+6. **Database Layer:** PostgreSQL managed through SQLAlchemy, with pgvector for vector storage and similarity search.
+7. **External Services:** arXiv, Groq, and Google Gemini APIs.
 
 ## 3. Architecture Diagram
 
-The following diagram represents the overall intended architecture of DeepSpace.
+![alt text](image.png)
 
-```mermaid
-flowchart TD
-    U[User] --> F[Frontend Application]
-    F --> API[FastAPI Backend]
-
-    API --> AUTH[Authentication]
-    API --> ROUTES[API Routers]
-
-    AUTH --> GOOGLE[Google OAuth]
-    AUTH --> JWT[JWT Access and Refresh Tokens]
-    AUTH --> DB[(PostgreSQL)]
-
-    ROUTES --> SERVICES[Service Layer]
-
-    SERVICES --> ARXIV[arXiv API]
-    SERVICES --> QUERY[AI Query Understanding]
-    SERVICES --> REPORT[Research Report Generation]
-
-    QUERY --> GROQ[Groq API]
-    REPORT --> GROQ
-    REPORT --> GEMINI[Google Gemini Fallback]
-
-    ROUTES --> DB
-
-    SERVICES -.-> RAG[Planned RAG Pipeline]
-    RAG -.-> VECTOR[Planned Vector Retrieval]
-    VECTOR -.-> DB
-```
-
-*Note: The frontend and RAG components represent planned integration. The backend services, authentication, database operations, and AI integrations are implemented independently.*
+*Note: The diagram provides an overview of the implemented frontend, API, authentication, service, RAG, and PostgreSQL layers. Textual descriptions in this document reflect the current backend implementation.*
 
 ## 4. Backend Architecture
 
@@ -80,6 +51,7 @@ The main API routers include:
 | Papers | Research paper discovery through arXiv |
 | Assistant | AI-powered research query processing and report generation |
 | Saved Papers | Saving, retrieving, and removing papers from personal libraries |
+| RAG | PDF ingestion, semantic retrieval, and question answering over saved research papers |
 
 ### 4.2 Service Layer
 
@@ -88,12 +60,17 @@ The service layer contains the application's core business logic and integration
 Major services include:
 
 - **arXiv Service:** Communicates with the arXiv API to retrieve scientific research papers.
-- **Query Service:** Interprets natural-language questions and generates suitable search queries.
-- **Report Service:** Coordinates AI report generation and handles provider fallback.
-- **Groq Service:** Generates AI responses using the Groq API.
-- **Gemini Service:** Provides an alternative AI generation provider when supported Groq failures occur.
-
-This separation keeps API endpoint implementations focused on request handling rather than external API communication.
+- **Query Service:** Attempts Gemini query understanding first and uses Groq when Gemini fails.
+- **Report Service:** Uses Groq as the primary report-generation provider and coordinates Gemini fallback for supported failures.
+- **Groq Service:** Provides query-understanding fallback, primary research report generation, and RAG answer generation.
+- **Gemini Service:** Provides primary query understanding, Gemini report fallback, and primary Gemini model support.
+- **PDF Processing Service:** Downloads research paper PDFs and extracts their text and page information using `pypdf`.
+- **Chunking Service:** Divides extracted paper text into overlapping chunks while preserving page information.
+- **Embedding Service:** Generates 768-dimensional vector embeddings using Google's `gemini-embedding-001` model.
+- **RAG Ingestion Service:** Coordinates PDF processing, chunking, embedding generation, and storage of paper chunks.
+- **RAG Retrieval Service:** Performs cosine-distance semantic similarity searches to retrieve relevant passages from the authenticated user's saved papers.
+ 
+This separation keeps API endpoint implementations focused on request handling rather than external API communication or complex processing logic.
 
 ### 4.3 Schema Layer
 
@@ -132,6 +109,8 @@ The authentication process follows these steps:
 
 The refresh-token implementation stores hashed refresh tokens in the database and supports token rotation and reuse detection.
 
+Public research routes under `/papers` do not require authentication. Personal saved-library routes, the AI assistant route, and RAG routes require the access-token cookie through their router or endpoint dependencies.
+
 ## 6. Research Discovery and AI Assistant Data Flow
 
 The AI research assistant combines natural-language query understanding, scientific paper retrieval, and AI-generated report creation.
@@ -140,19 +119,20 @@ The workflow is as follows:
 
 1. The authenticated user submits a research question.
 2. The backend receives the request through `/assistant/ask`.
-3. The query service attempts to interpret the user's question.
-4. The interpreted search query is sent to the arXiv service.
-5. The arXiv API returns relevant research papers.
-6. The backend extracts the available paper information.
-7. The report service sends the original research question and retrieved paper information to Groq.
-8. If a supported Groq API failure occurs, the report service switches to Google Gemini.
-9. The generated research report and relevant paper links are returned to the client.
+3. Gemini attempts to interpret the user's question and produce an arXiv search query.
+4. If Gemini query understanding fails, Groq is attempted as the fallback.
+5. If both understanding attempts fail or produce an unusable result, the original user query is used as the fallback search query.
+6. The interpreted or fallback query is sent to the arXiv service.
+7. The arXiv API returns relevant paper metadata and abstracts.
+8. Groq generates the primary research report from the original question and retrieved paper metadata.
+9. If Groq experiences a supported connection, timeout, or retriable API failure, Gemini generates the report as fallback.
+10. The generated research report and relevant paper links are returned to the client.
 
-If query understanding fails, the original user query is used as a fallback search query. If report generation fails, the API returns a user-friendly message indicating that report generation is temporarily unavailable.
+If report generation fails after papers are retrieved, the API returns a user-friendly message indicating that report generation is temporarily unavailable while preserving the paper links.
 
 ## 7. Database Architecture
 
-PostgreSQL provides persistent storage for application data.
+PostgreSQL provides persistent storage for application data. The pgvector extension supports vector storage and similarity searches required by the RAG pipeline.
 
 The primary database entities include:
 
@@ -160,10 +140,16 @@ The primary database entities include:
 - **Refresh Tokens:** Stores hashed refresh-token records, expiry information, token families, and revocation details.
 - **Papers:** Stores canonical research paper metadata.
 - **Saved Papers:** Maintains the relationship between users and their saved research papers.
+- **Paper Chunks:** Stores extracted text chunks from research papers, including page numbers, chunk indices, and their associated paper records.
+- **Vector Embeddings:** Stores 768-dimensional embeddings in the `paper_chunks.embedding` column using pgvector.
 
-A single paper record can be associated with multiple users through the Saved Papers relationship.
+A single paper record can be associated with multiple users through the Saved Papers relationship. Paper chunks are associated with canonical paper records rather than individual users, avoiding duplicate processing and storage of the same paper.
 
-This design avoids unnecessary duplication of research paper metadata while keeping each user's personal library independent.
+During retrieval, the application joins paper chunks with saved-paper records and filters results by the authenticated user's ID. This ensures that users can retrieve content only from papers in their own libraries.
+
+Removing one user's saved relationship does not affect another user's SavedPaper record. The canonical Paper record may remain available for public lookup or reuse and is removed by the unsave endpoint only if no remaining SavedPaper relationship references it.
+
+Database schema changes are managed through Alembic migrations.
 
 ## 8. External API Integrations
 
@@ -173,29 +159,41 @@ DeepSpace integrates with multiple external services.
 |---|---|
 | arXiv API | Research paper discovery and metadata retrieval |
 | Google OAuth | User authentication and identity verification |
-| Groq API | Primary AI-powered query and research report generation |
-| Google Gemini API | Alternative AI provider for report generation |
+| Groq API | Query-understanding fallback, primary research report generation, and RAG answer generation |
+| Google Gemini API | Primary query understanding and report-generation fallback |
+| Gemini Embedding API | Generates 768-dimensional embeddings for paper chunks and RAG questions |
 
-These integrations allow DeepSpace to combine academic research data with AI-powered processing.
+These integrations allow DeepSpace to combine academic research data with AI-powered processing, semantic search, and context-grounded question answering.
 
-## 9. Planned RAG Architecture
+## 9. RAG Architecture
 
-The RAG component will extend the existing research assistant by enabling users to ask questions about the actual content of their saved research papers.
+The Retrieval-Augmented Generation (RAG) component enables users to ask questions about the actual content of research papers saved in their personal libraries.
 
-The intended workflow is:
+The implementation consists of two main workflows.
 
-1. Retrieve the user's saved research papers.
-2. Download the corresponding PDF documents when required.
-3. Extract textual content from the documents.
-4. Divide the extracted text into smaller chunks.
-5. Generate vector embeddings for the chunks.
-6. Store the embeddings and associated metadata in PostgreSQL using pgvector.
-7. Convert the user's question into an embedding.
-8. Retrieve semantically relevant chunks belonging only to the authenticated user's saved papers.
-9. Supply the retrieved context to an AI model.
-10. Generate a context-aware response based on the retrieved research content.
+### 9.1 Paper Ingestion Workflow
 
-The retrieval process will enforce user-specific access restrictions to prevent one user from accessing another user's saved-paper content.
+1. The authenticated user requests ingestion of a saved research paper.
+2. The backend verifies that the paper belongs to the user's personal library.
+3. The PDF processing service downloads the corresponding research paper.
+4. `pypdf` extracts the document's text page by page while preserving page information.
+5. The chunking service divides the extracted text into 1,000-character chunks with 200-character overlap.
+6. The embedding service generates 768-dimensional vector embeddings using Google's `gemini-embedding-001` model.
+7. Paper chunks, embeddings, and associated metadata are stored in PostgreSQL using pgvector.
+8. Existing chunks are checked to avoid unnecessary reprocessing.
+
+### 9.2 Question Answering Workflow
+
+1. The authenticated user submits a question through the RAG endpoint.
+2. The backend generates a 768-dimensional question embedding with Gemini `gemini-embedding-001`.
+3. The retrieval service performs pgvector cosine-distance similarity search against stored paper embeddings.
+4. Retrieval is restricted to processed papers saved by the authenticated user.
+5. Up to five most relevant chunks are selected as context.
+6. The retrieved passages are supplied to Groq for answer generation.
+7. Groq generates a context-grounded response based on the retrieved research content.
+8. The API returns the answer along with source information, including paper titles, arXiv identifiers, and page references.
+
+The RAG pipeline uses PostgreSQL and pgvector for vector storage and semantic retrieval. User-specific filtering ensures that the retrieval process does not expose another user's saved-paper content.
 
 ## 10. Architectural Design Principles
 
@@ -211,8 +209,8 @@ DeepSpace follows these design principles:
 
 ## 11. Conclusion
 
-The architecture of DeepSpace provides a modular foundation for an AI-powered scientific research platform.
+The architecture of DeepSpace provides a modular foundation for a completed full-stack AI-powered scientific research platform.
 
-By integrating FastAPI, PostgreSQL, arXiv, and multiple AI providers, the system supports research discovery, personalized paper management, and AI-assisted scientific exploration.
+The React, TypeScript, and Vite frontend communicates with a FastAPI backend that integrates Google OAuth and application-managed JWT cookies, public arXiv research discovery, AI research report generation, personal research libraries, PDF-based RAG ingestion, Gemini embeddings, pgvector cosine-distance retrieval, and Groq-generated RAG answers.
 
-The planned frontend and RAG integration will extend this foundation into a complete full-stack research assistant.
+Canonical paper metadata and user-specific saved-paper relationships remain separate, while PaperChunk records belong to canonical papers and retrieval is restricted to the authenticated user's saved papers.

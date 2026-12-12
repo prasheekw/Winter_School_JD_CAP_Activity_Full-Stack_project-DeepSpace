@@ -6,9 +6,11 @@
 
 ## 2. Introduction
 
-DeepSpace is an AI-powered research platform designed to help users discover, explore, organize, and understand scientific research papers related to astronomy, astrophysics, and space science.
+DeepSpace is a completed, full-stack research platform designed to help users discover, explore, organize, and understand scientific research papers related to astronomy, astrophysics, and space science.
 
-The platform integrates the arXiv research paper repository with AI-powered query understanding and research report generation. Users can search for scientific topics using natural language, explore relevant research papers, save papers to a personal library, and obtain AI-generated research summaries.
+The platform integrates the arXiv research paper repository with AI-powered query understanding and research report generation. Users can search for scientific topics using natural language, explore relevant research papers, authenticate with Google, save papers to a personal library, and obtain AI-generated research summaries.
+
+DeepSpace also provides Retrieval-Augmented Generation (RAG) over processed papers saved in the authenticated user's personal library. A React and TypeScript frontend communicates with the FastAPI backend through cookie-based authentication and REST API requests.
 
 DeepSpace aims to make scientific research more accessible by combining research paper discovery, personalized organization, and artificial intelligence within a single platform.
 
@@ -36,7 +38,7 @@ The platform then presents the retrieved research papers and uses AI models to g
 
 Users can authenticate through Google OAuth and maintain a personal library of saved research papers.
 
-The project also aims to extend this functionality through Retrieval-Augmented Generation (RAG), allowing users to interact with the content of their saved research papers through context-aware AI responses.
+The implemented RAG pipeline retrieves relevant passages from processed saved papers, uses those passages as context for an AI-generated answer, and returns source metadata that includes the paper title, arXiv ID, and page number. RAG operates only on papers that the current user has saved and processed; it does not automatically process every discovered or stored arXiv paper.
 
 ## 5. Project Objectives
 
@@ -49,7 +51,8 @@ The primary objectives of DeepSpace are:
 5. Implement secure user authentication using Google OAuth and application-managed JWT tokens.
 6. Provide personalized paper management through user-specific saved libraries.
 7. Develop a RAG-based research assistant that can answer questions using the content of users' saved papers.
-8. Build a scalable backend architecture using modern Python technologies.
+8. Build an integrated React and TypeScript frontend with a FastAPI backend.
+9. Build a scalable backend architecture using modern Python technologies.
 
 ## 6. Key Features
 
@@ -57,6 +60,7 @@ The primary objectives of DeepSpace are:
 - Search scientific research papers using natural-language queries.
 - Retrieve relevant publications from arXiv.
 - Display paper titles, abstracts, and available PDF links.
+- Make public paper discovery and stored-paper viewing available without authentication.
 
 ### 6.2 AI Research Assistant
 - Interpret natural-language research questions.
@@ -65,30 +69,38 @@ The primary objectives of DeepSpace are:
 - Generate research reports using AI models.
 
 ### 6.3 AI Model Fallback
-- Use Groq as the primary AI provider for research report generation.
-- Automatically fall back to Google Gemini when supported Groq API failures occur.
-- Improve service reliability through alternative AI model availability.
+- Use Google Gemini as the primary provider for query understanding.
+- Fall back to Groq for query understanding when Gemini query understanding fails.
+- Use Groq as the primary provider for research report generation.
+- Fall back to Google Gemini for report generation when Groq experiences supported connection, timeout, or retriable API failures.
+- Keep these provider workflows separate from RAG embedding and answer generation.
 
 ### 6.4 User Authentication
 - Support Google OAuth authentication.
 - Issue application-managed JWT access and refresh tokens.
-- Store authentication tokens in secure HTTP cookies.
-- Support token refresh and logout operations.
+- Store authentication tokens in HttpOnly cookies.
+- Rotate refresh tokens, link replacement records, revoke reused families, and support logout revocation.
 
 ### 6.5 Personal Research Library
 - Allow authenticated users to save research papers.
 - Maintain user-specific saved paper collections.
 - Prevent duplicate saves by the same user.
-- Allow users to remove papers from their personal library without affecting other users' saved collections.
+- Allow users to remove only their own SavedPaper relationship.
+- Retain canonical Paper metadata when another user still saves the paper.
 
 ### 6.6 RAG-Based Research Chat
-*Planned implementation.*
 
-- Extract text from saved research paper PDFs.
-- Divide extracted content into smaller chunks.
-- Generate vector embeddings for semantic retrieval.
-- Retrieve relevant paper content based on user questions.
-- Generate context-aware answers using retrieved research content.
+DeepSpace includes a Retrieval-Augmented Generation (RAG) pipeline that allows users to ask questions about the contents of their saved research papers.
+
+- Download the PDF associated with a saved arXiv paper.
+- Extract text page by page using `pypdf`.
+- Divide extracted content into 1,000-character chunks with 200-character overlap while preserving page information.
+- Generate 768-dimensional vector embeddings using Google's `gemini-embedding-001` model.
+- Store paper chunks and embeddings in PostgreSQL using pgvector.
+- Retrieve up to five relevant passages through cosine-distance semantic similarity search.
+- Restrict retrieval to processed papers saved by the authenticated user.
+- Generate context-grounded answers using Groq.
+- Return source metadata containing paper title, arXiv ID, and page number alongside the generated answer.
 
 ## 7. Technology Stack
 
@@ -96,19 +108,23 @@ The primary objectives of DeepSpace are:
 |---|---|
 | Programming Language | Python |
 | Backend Framework | FastAPI |
+| Frontend Framework | React |
+| Frontend Language | TypeScript |
+| Frontend Build Tool | Vite |
 | Database | PostgreSQL |
 | ORM | SQLAlchemy |
 | Database Migrations | Alembic |
 | Data Validation | Pydantic |
 | Authentication | Google OAuth, JWT |
 | AI Integration | Groq API, Google Gemini API |
+| Embedding Generation | Gemini Embedding API |
+| Vector Search | PostgreSQL, pgvector |
+| PDF Processing | `pypdf` |
 | Research Data Source | arXiv API |
 | HTTP Client | HTTPX |
-| Automated Testing | Pytest, HTTPX |
+| Automated Testing | Pytest, pytest-asyncio |
 | API Testing | Postman |
 | Version Control | Git, GitHub |
-
-**Planned technologies for RAG:** Vector embeddings, PostgreSQL with pgvector, and PDF text extraction tools.
 
 ## 8. Project Scope
 
@@ -116,20 +132,24 @@ DeepSpace primarily focuses on scientific research discovery and AI-assisted exp
 
 The current implementation focuses on:
 
-- Integration with the arXiv API.
+- A full-stack React, TypeScript, Vite, and FastAPI application.
+- Public research discovery through the arXiv API.
 - AI-assisted research query understanding.
 - Automated research report generation.
 - Google OAuth authentication and JWT-based session management.
 - User-specific saved research paper management.
+- PDF ingestion for saved research papers.
+- Vector similarity search over processed paper chunks.
+- User-specific RAG question answering with source metadata.
 - Backend API development and automated testing.
-
-The planned extension includes a RAG-based research assistant that will use the content of users' saved research papers to provide more contextually relevant answers.
 
 ## 9. Expected Outcome
 
-DeepSpace aims to provide an integrated research environment that simplifies the process of discovering, organizing, and understanding scientific publications.
+DeepSpace provides an integrated research environment that simplifies the process of discovering, organizing, and understanding scientific publications.
 
-By combining academic research sources with AI-powered assistance, the platform seeks to reduce the effort required to explore scientific topics and make research resources more accessible to students and independent learners.
+The implemented platform combines public arXiv discovery, AI-assisted query interpretation and report generation, Google-based authentication, a personal saved-paper library, and RAG-based question answering over processed saved papers.
+
+By using PostgreSQL and pgvector for semantic retrieval and Groq for answer generation, the platform provides context-grounded responses while preserving user-specific access to saved-paper content. The returned source metadata identifies the relevant paper title, arXiv ID, and page number where available, rather than guaranteeing verbatim quotations or every answer as a formal citation.
 
 ---
 

@@ -2,13 +2,14 @@
 
 ## 5.1 Introduction
 
-DeepSpace integrates AI services to help users understand scientific research and explore academic papers more effectively.
+DeepSpace integrates AI services to help users discover scientific research and understand saved papers.
 
-The project currently includes an AI-powered research assistant that interprets user queries, searches relevant research papers on arXiv, and generates research reports using large language models (LLMs).
+The implemented system has two distinct AI experiences:
 
-A Retrieval-Augmented Generation (RAG) system is planned as the next major AI component. It will allow users to ask questions about papers in their personal saved library and receive answers grounded in the actual paper content.
+- **Metadata-based AI Research Assistant:** converts a natural-language query, searches arXiv, and produces a research report from retrieved paper metadata.
+- **Content-grounded RAG:** processes PDFs from papers in the authenticated user's personal saved-paper library, stores text embeddings in PostgreSQL, and generates answers from relevant saved-paper passages.
 
-This document distinguishes between implemented AI functionality and planned RAG functionality.
+The RAG implementation is integrated with the backend API and is covered by automated API tests.
 
 ## 5.2 Implemented AI Research Assistant
 
@@ -16,49 +17,88 @@ This document distinguishes between implemented AI functionality and planned RAG
 
 The AI Research Assistant helps users explore scientific topics without manually searching through multiple research papers.
 
-A user submits a natural-language question, and the system retrieves relevant papers from arXiv before generating an AI-assisted research report.
+The user submits a natural-language question, and the system:
+
+1. Requests query understanding from an AI provider.
+2. Searches arXiv using the resulting search query.
+3. Retrieves up to five papers.
+4. Generates a research report from the retrieved paper metadata.
 
 ### Processing Workflow
 
-1. **User query:** The user submits a question through the `/assistant/ask` endpoint.
-2. **Query understanding:** The system processes the natural-language question and attempts to convert it into a suitable arXiv search query.
-3. **Fallback handling:** If query understanding fails or produces an unusable result, the original user query is used.
-4. **Paper retrieval:** The system searches arXiv and retrieves up to five relevant research papers.
-5. **Report generation:** The retrieved paper information is passed to the AI report-generation service.
-6. **Response:** The API returns the generated report along with relevant paper links.
+1. **User query:** The user submits a question through `POST /assistant/ask`.
+2. **Query understanding:** Gemini is attempted first. Gemini receives a temperature of `0.1` and is asked to return JSON containing `search_query`.
+3. **Gemini fallback behavior:** Gemini's configured fallback model is used only when the primary Gemini model returns an HTTP 503 response.
+4. **Groq fallback for query understanding:** If the Gemini query-understanding call fails for any reason, the system then attempts Groq.
+5. **Fallback to the original question:** If both providers fail or Groq returns an unusable result, the original user query is used as the arXiv search query.
+6. **Paper retrieval:** DeepSpace searches arXiv with a maximum of five results.
+7. **Report generation:** Groq is the primary report-generation provider.
+8. **Report-generation fallback:** Groq connection failures, timeouts, and retriable API status failures trigger Gemini. Retriable Groq status codes are 408, 409, 429, and HTTP 500 or higher. Other Groq status errors are returned as non-retriable errors rather than silently switching providers.
+9. **Response:** The API returns the original query, generated report, and paper title/URL links.
 
 ### Architecture
 
-The assistant uses separate services for query understanding, arXiv retrieval, and report generation. This separation keeps external API integrations independent of the FastAPI route.
+The assistant separates query understanding, arXiv retrieval, and report generation into individual services.
+
+```text
+Authenticated User
+        |
+        v
+POST /assistant/ask
+        |
+        v
+Gemini query understanding
+        |
+        +-- success
+        |      |
+        |      v
+        +--> arXiv search query
+        |
+        +-- failure -> Groq query understanding
+                            |
+                            +-- failure -> original user query
+                                               |
+                                               v
+                                          arXiv retrieval
+                                               |
+                                               v
+                                    Groq report generation
+                                      |
+                                      +-- transient failure -> Gemini report generation
+                                      |
+                                      v
+                              AssistantResponse
+```
 
 ### AI Model Integration
 
-DeepSpace uses two AI providers for research report generation:
+The AI providers have clearly separated roles:
 
-- **Groq:** Primary provider for generating research reports.
-- **Google Gemini:** Fallback provider when supported Groq connection, timeout, rate-limit, or server-side failures occur.
+- **Gemini:** primary provider for query understanding, with a configured secondary Gemini model for HTTP 503 fallback where available.
+- **Groq:** fallback provider for query understanding and primary provider for research report generation.
+- **Gemini:** fallback provider for research report generation only when Groq experiences a retriable failure.
+- **Gemini:** also used separately for RAG embedding generation.
+- **Groq:** also used separately to generate RAG answers.
 
-The fallback mechanism improves reliability by allowing report generation to continue when the primary provider encounters certain temporary failures.
+The Gemini fallback for report generation is therefore separate from Groq RAG answer generation. Gemini is not used as the RAG answer generator.
 
-Non-retryable client errors are not automatically treated as provider outages.
+This assistant is metadata-based AI assistance: it does not retrieve or cite full text from saved PDFs. The RAG pipeline described in section 5.4 provides content-grounded answers from ingested saved papers.
 
 ### Error Handling
 
-The assistant handles several failure scenarios:
-
-- Query understanding failure: falls back to the original question.
-- No relevant papers found: returns an informative response without generating a report.
-- Primary AI provider failure: attempts report generation using the fallback provider when appropriate.
-- Report generation failure: returns a user-friendly response while preserving the retrieved paper information where possible.
-- arXiv service failure: handles the error through the API's service-level exception handling.
+- Query-understanding failure falls back to the original question.
+- An empty or unusable search query returned by query understanding falls back to the original question.
+- If no relevant papers are found, the API returns an explanatory report and an empty paper list rather than inventing a report.
+- arXiv service failures are returned through `ArxivServiceError` status handling.
+- Report-generation failure is converted to a user-friendly fallback report while the retrieved paper links are retained.
 
 ## 5.3 AI Assistant API
 
 **Endpoint:** `POST /assistant/ask`
 
-**Authentication:** Required.
+**Authentication:** Required. The API reads the authenticated user's JWT from the `access_token` cookie. Missing or invalid/expired credentials return HTTP 401.
 
-Example request:
+### Request
 
 ```json
 {
@@ -66,9 +106,15 @@ Example request:
 }
 ```
 
-The query must contain between 1 and 200 characters.
+The `AssistantSchema` requires:
 
-Example response structure:
+- `query`: string
+- Minimum length: 1 character
+- Maximum length: 200 characters
+
+Whitespace-only input is rejected by the route with HTTP 400 and `{"detail":"Search Query cannot be empty"}`. Pydantic request validation also applies to length constraints.
+
+### Response
 
 ```json
 {
@@ -84,125 +130,228 @@ Example response structure:
 }
 ```
 
-The example response is illustrative; actual report content and paper results depend on the user's query and arXiv availability.
+`pdf_url` can be `null`. The example is illustrative; report content and paper results depend on the user's query and arXiv availability.
 
-## 5.4 Retrieval-Augmented Generation (RAG) — Planned Feature
+For a query with no arXiv matches, the response uses:
+
+- `report`: `"No relevant research papers were found for your query. Try using different scientific keywords."`
+- `papers`: `[]`
+
+## 5.4 Retrieval-Augmented Generation (RAG)
 
 ### Objective
 
-The planned RAG feature will extend DeepSpace beyond general research assistance.
+RAG enables a user to ask questions about the actual contents of research papers saved in that user's personal library.
 
-Instead of generating answers only from retrieved paper metadata and abstracts, users will be able to ask questions about the actual contents of research papers saved in their personal library.
+RAG operates on papers associated with the authenticated user's `SavedPaper` records. It does not search all papers in the shared `papers` table unless the same paper is also saved by and processed for the authenticated user.
 
-For example, a user could save a paper about black holes and ask:
+Users can ingest one saved paper at a time through the ingestion endpoint. Ingestion is idempotent: an existing chunk set for the paper is detected before PDF processing and returns a zero-chunk result.
 
-- What is the main contribution of this paper?
-- Explain the methodology used by the authors.
-- What conclusions do the researchers reach?
-- What limitations are mentioned in the paper?
+### Ingestion Pipeline
 
-The system will retrieve relevant sections from the saved paper and provide them as context to an LLM before generating an answer.
+The ingestion endpoint `POST /rag/ingest/{saved_paper_id}` performs the following stages:
 
-### Planned RAG Architecture
+1. **Ownership validation:** The route joins `SavedPaper` to `Paper` and requires both the supplied saved-paper ID and `SavedPaper.user_id == current_user.id`.
+2. **Existing-content check:** If a `PaperChunk` already exists for the paper, ingestion returns `chunks_processed: 0`.
+3. **PDF URL validation:** The paper must have a non-null PDF URL.
+4. **PDF download:** The backend downloads the URL asynchronously with a 30 MB maximum size, follow redirects, and verifies the response content type and `%PDF-` signature.
+5. **Text extraction:** Text is extracted page by page with `pypdf`. Encrypted PDFs are rejected. Pages without extractable text are omitted, and an error is returned if no text is found.
+6. **Chunking:** Extracted page text is split per page into 1,000-character chunks with 200-character overlap. Each chunk keeps its original PDF page number and a sequential chunk index.
+7. **Embedding generation:** Gemini's `gemini-embedding-001` model generates a vector for each chunk using `RETRIEVAL_DOCUMENT` task type.
+8. **Batch processing:** Chunks are sent in batches of up to 16.
+9. **Validation:** The implementation verifies that the returned embedding count matches the chunk count and that every embedding contains exactly 768 values.
+10. **Vector storage:** Each chunk and embedding is inserted into PostgreSQL's `paper_chunks` table. The `embedding` column is a pgvector `Vector(768)` field.
+11. **Commit:** The route commits the new chunks and returns the processed count.
 
-The planned processing pipeline consists of the following stages:
+PDF extraction is implemented with `pypdf`; PyMuPDF is not used in the current implementation.
 
-1. **Saved paper selection:** The user selects a paper from their personal library.
-2. **PDF retrieval:** The system obtains the paper's PDF using its available arXiv PDF URL.
-3. **Text extraction:** Text is extracted from the PDF.
-4. **Text chunking:** The extracted content is divided into smaller, manageable text segments.
-5. **Embedding generation:** Each text chunk is converted into a numerical vector representation using an embedding model.
-6. **Vector storage:** The embeddings and associated chunk information are stored in PostgreSQL using the planned pgvector integration.
-7. **Semantic retrieval:** When the user asks a question, the system converts the question into an embedding and retrieves relevant chunks.
-8. **Context construction:** Retrieved chunks are provided to the LLM as supporting context.
-9. **Answer generation:** The LLM generates an answer grounded in the retrieved paper content.
+### Question-Answering Pipeline
 
-### Planned RAG Data Flow
+The question-answering endpoint `POST /rag/ask` performs the following stages:
 
-```text
-User's Saved Paper
-        |
-        v
-    PDF Retrieval
-        |
-        v
-   Text Extraction
-        |
-        v
-   Text Chunking
-        |
-        v
- Embedding Generation
-        |
-        v
- PostgreSQL + pgvector
-        |
-        v
-    User Question
-        |
-        v
- Question Embedding
-        |
-        v
- Semantic Retrieval
-        |
-        v
- Relevant Text Chunks
-        |
-        v
-   LLM Answer Generation
-        |
-        v
-     Final Answer
+1. **Authentication:** The request is restricted to the authenticated user.
+2. **Input validation:** The query is trimmed and must not be empty.
+3. **Library check:** The user must have at least one saved-paper relationship.
+4. **Embedding generation:** Gemini's `gemini-embedding-001` model embeds the question using `RETRIEVAL_QUERY` task type and 768 output dimensions.
+5. **User-scoped semantic retrieval:** The query embedding is compared with chunks for papers in `SavedPaper` records belonging to the current user.
+6. **Cosine-distance ranking:** pgvector cosine distance orders the candidates.
+7. **Result limit:** The route retrieves at most five chunks.
+8. **Context assembly:** The retrieved chunk content, title, arXiv ID, page number, chunk index, and distance are supplied to Groq as context.
+9. **Answer generation:** Groq generates an answer using only the provided passages and requires the model to indicate when the passages are insufficient.
+10. **Source metadata:** The response contains unique source combinations of title, arXiv ID, and page number. It does not return chunk text or distance values.
+
+### RAG Architecture Flow
+
+```mermaid
+flowchart TD
+    A[Authenticated User] --> B[Save Paper in Personal Library]
+    B --> C[POST /rag/ingest/saved_paper_id]
+    C --> D[Verify SavedPaper Ownership]
+    D --> E[Download PDF]
+    E --> F[pypdf Page Text Extraction]
+    F --> G[1000-character Chunks with 200-character Overlap]
+    G --> H[Gemini gemini-embedding-001 - 768 dimensions]
+    H --> I[PostgreSQL + pgvector PaperChunk rows]
+
+    J[POST /rag/ask] --> K[Verify User and Saved-Paper Library]
+    K --> L[Embed Question with Gemini]
+    I --> M[Join Chunks to SavedPaper and Filter by User]
+    L --> M
+    M -->|Cosine distance, top 5| N[Relevant Passage Metadata and Text]
+    N --> O[Groq RAG Answer Generation]
+    O --> P[Answer plus Title, arXiv ID, and Page Sources]
 ```
 
 ### User-Specific Data Isolation
 
-RAG will follow DeepSpace's existing user-specific saved-paper architecture.
+Every RAG request is authenticated by the `access_token` cookie.
 
-A user should only be able to retrieve content from papers saved in their own library. The backend must verify ownership before processing a paper or retrieving its associated chunks.
+For ingestion, the route performs an ownership-checked lookup:
 
-This prevents users from accessing another user's private research library through the AI assistant.
+```text
+SavedPaper.id == requested saved_paper_id
+AND SavedPaper.user_id == current_user.id
+```
 
-### Planned Database Integration
+If no matching row exists, the route returns HTTP 404 with `"Saved paper not found in your library."`. This prevents a user from ingesting a saved-paper relationship owned by another user.
 
-The existing PostgreSQL database will be extended to support RAG.
+For retrieval, the SQL query joins `PaperChunk` to `Paper` and then to `SavedPaper`, and applies:
 
-The planned storage will include:
+```text
+SavedPaper.user_id == current_user.id
+```
 
-- Paper text chunks.
-- Chunk-to-paper relationships.
-- Embedding vectors.
-- Metadata required for retrieval and ownership validation.
+Only chunks belonging to papers saved by the authenticated user can be candidates for retrieval.
 
-The exact schema and implementation details will be documented after development.
+The API therefore prevents cross-user saved-paper ingestion and semantic retrieval. Chunks are associated with paper metadata and are not directly exposed through the ask endpoint.
 
-### Expected Benefits
+### Database Storage
 
-- Enables question answering over complete research papers rather than relying only on abstracts.
-- Makes technical research easier to understand.
-- Reduces the need to manually search lengthy PDF documents.
-- Provides context-grounded answers based on retrieved paper content.
-- Integrates naturally with each user's saved research library.
+The RAG model stores:
+
+- `paper_id`: paper/chunk relationship
+- `chunk_index`: sequential position within the paper
+- `page_number`: source page, where available
+- `content`: extracted chunk text
+- `embedding`: pgvector 768-dimensional vector
+- `created_at`: chunk creation timestamp
+
+The `paper_chunks` table has a unique constraint on `(paper_id, chunk_index)`. `SavedPaper` provides the authenticated-user relationship to `Paper`.
+
+## RAG API Contracts
+
+### Ingestion Endpoint
+
+**Endpoint:** `POST /rag/ingest/{saved_paper_id}`
+
+**Authentication:** Required; the route reads the JWT from the `access_token` cookie.
+
+**Request path parameter:** `saved_paper_id` — integer saved-paper relationship ID.
+
+**Request body:** No request body is required.
+
+**Success response:**
+
+```json
+{
+  "message": "Paper processed successfully.",
+  "saved_paper_id": 42,
+  "arxiv_id": "2611.14472",
+  "chunks_processed": 24
+}
+```
+
+If the paper has already been processed, the response is:
+
+```json
+{
+  "message": "Paper is already processed.",
+  "saved_paper_id": 42,
+  "arxiv_id": "2611.14472",
+  "chunks_processed": 0
+}
+```
+
+Relevant validation and errors:
+
+- `401`: missing or invalid/expired authentication cookie.
+- `404`: saved-paper ID does not belong to the authenticated user.
+- `400`: paper has no PDF URL, no extractable chunks are generated, or another handled `ValueError` occurs.
+- `500`: PDF/network processing or another unexpected ingestion failure occurs.
+
+All ingestion failures roll back the database transaction.
+
+### Question-Answering Endpoint
+
+**Endpoint:** `POST /rag/ask`
+
+**Authentication:** Required; the route reads the JWT from the `access_token` cookie.
+
+**Request:**
+
+```json
+{
+  "query": "What is the paper about?"
+}
+```
+
+The `RAGAskRequest` requires:
+
+- `query`: string
+- Minimum length: 1 character
+- Maximum length: 200 characters
+
+### Response
+
+```json
+{
+  "query": "What is the paper about?",
+  "answer": "The retrieved paper passages indicate...",
+  "sources": [
+    {
+      "title": "Example Research Paper",
+      "arxiv_id": "2611.14472",
+      "page_number": 3
+    }
+  ]
+}
+```
+
+`page_number` can be `null`. The API does not expose retrieved passage text or similarity-distance values.
+
+Relevant validation and errors:
+
+- `401`: missing or invalid/expired authentication cookie.
+- `400`: whitespace-only query.
+- `400`: the authenticated user has no saved papers.
+- `200`: no relevant chunks are found; the answer explains that the user should verify that saved papers have been processed, and `sources` is `[]`.
+- `500`: RAG retrieval or Groq answer generation fails.
+
+The example response is illustrative. It is not a fixed or cached production answer.
 
 ## 5.5 AI Integration: Current Status
 
 | Component | Status |
 |---|---|
 | AI query understanding | Implemented |
-| arXiv paper retrieval | Implemented |
-| Groq report generation | Implemented |
-| Gemini fallback for report generation | Implemented |
-| AI assistant API | Implemented |
-| PDF text extraction for RAG | Planned |
-| Text chunking | Planned |
-| Embedding generation | Planned |
-| pgvector storage | Planned |
-| Semantic retrieval | Planned |
-| RAG-based question answering | Planned |
+| arXiv retrieval | Implemented |
+| AI research report generation | Implemented |
+| Provider fallback | Implemented |
+| AI Assistant API | Implemented |
+| PDF text extraction | Implemented |
+| Text chunking | Implemented |
+| Embedding generation | Implemented |
+| pgvector storage | Implemented |
+| Semantic retrieval | Implemented |
+| RAG question answering | Implemented |
+| User-specific retrieval and access control | Implemented |
+
+The provider-fallback row includes separate behavior: Gemini/Groq query-understanding fallback and Groq-to-Gemini report-generation fallback.
 
 ## 5.6 Conclusion
 
-DeepSpace currently provides an AI-powered research assistant that combines natural-language query processing, scientific paper discovery, and LLM-based research report generation.
+DeepSpace provides both metadata-based research assistance and content-grounded RAG.
 
-The planned RAG integration will extend these capabilities by enabling users to interact directly with the contents of their saved research papers. Together, these features aim to make DeepSpace a more effective platform for discovering, understanding, and exploring scientific research.
+The AI Research Assistant combines Gemini/Groq query understanding, arXiv paper discovery, Groq primary report generation, and Gemini report fallback. RAG processes saved papers, extracts PDF text with `pypdf`, creates overlapping text chunks, generates 768-dimensional Gemini embeddings, stores them in PostgreSQL with pgvector, and retrieves up to five user-owned passages by cosine distance.
+
+Groq then generates the RAG answer from those retrieved passages. Ownership checks prevent users from ingesting or retrieving content associated with another user's saved library.
