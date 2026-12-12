@@ -102,7 +102,7 @@ async def google_callback(request: Request,db: AsyncSession = Depends(get_db)):
 
     # Redirect back to the frontend after successful authentication
     redirect_response = RedirectResponse(
-        url="http://localhost:5173/",
+        url=settings.frontend_url,
         status_code=302
     )
 
@@ -111,8 +111,8 @@ async def google_callback(request: Request,db: AsyncSession = Depends(get_db)):
         key="access_token",
         value=access_token,
         httponly=True,
-        secure=False,
-        samesite="lax",
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
         max_age=settings.access_token_expiration_minutes * 60,
         path="/",
     )
@@ -121,8 +121,8 @@ async def google_callback(request: Request,db: AsyncSession = Depends(get_db)):
         key="refresh_token",
         value=raw_refresh_token,
         httponly=True,
-        secure=False,
-        samesite="lax",
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
         max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
         path="/auth",
     )
@@ -228,8 +228,8 @@ async def refresh_access_token(request: Request, response: Response, db: AsyncSe
         key="access_token",
         value=new_access_token,
         httponly=True,
-        secure=False,
-        samesite="lax",
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
         max_age=settings.access_token_expiration_minutes * 60,
         path="/",
     )
@@ -238,8 +238,8 @@ async def refresh_access_token(request: Request, response: Response, db: AsyncSe
         key="refresh_token",
         value=new_raw_refresh_token,
         httponly=True,
-        secure=False,
-        samesite="lax",
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
         max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
         path="/auth",
     )
@@ -270,16 +270,16 @@ async def logout(request: Request, response: Response, db: AsyncSession = Depend
         key="access_token",
         path="/",
         httponly=True,
-        secure=False,
-        samesite="lax",
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
     )
 
     response.delete_cookie(
         key="refresh_token",
         path="/auth",
         httponly=True,
-        secure=False,
-        samesite="lax",
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
     )
 
     return {"message": "Logged out successfully."}

@@ -1,5 +1,6 @@
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Literal
 
 class Settings(BaseSettings):
     database_url: str = Field(
@@ -29,6 +30,8 @@ class Settings(BaseSettings):
     session_secret_key: SecretStr
 
     cookie_secure: bool = False
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    frontend_url: str = "http://localhost:5173"
 
     # JWT configuration
     jwt_secret_key: SecretStr
